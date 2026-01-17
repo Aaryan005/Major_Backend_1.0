@@ -43,9 +43,11 @@ class Faculty(models.Model):
 class Room(models.Model):
     name = models.CharField(max_length=80, unique=True)
     capacity = models.PositiveIntegerField()
+    is_lab = models.BooleanField(default=False)  # 🔥 NEW
 
     def __str__(self):
-        return f"{self.name} ({self.capacity})"
+        t = "LAB" if self.is_lab else "CLASS"
+        return f"{self.name} ({t}, {self.capacity})"
 
 
 # -----------------------------------------------------
@@ -141,15 +143,24 @@ class TimetableEntry(models.Model):
 
     locked = models.BooleanField(default=False)
 
-    # NEW (safe, optional, professional)
     source = models.CharField(
         max_length=10,
         choices=(("auto", "Auto"), ("manual", "Manual")),
         default="auto"
     )
 
+    # 🔴 ADD THESE TWO FIELDS
+    is_lab = models.BooleanField(default=False)
+
+    batch = models.PositiveSmallIntegerField(
+        choices=((1, "Batch 1"), (2, "Batch 2")),
+        null=True,
+        blank=True
+    )
+
     class Meta:
-        unique_together = ('class_group', 'day', 'period')
+        # 🔴 CHANGE unique_together
+        unique_together = ('class_group', 'day', 'period', 'batch')
         ordering = ['day', 'period']
 
     def __str__(self):

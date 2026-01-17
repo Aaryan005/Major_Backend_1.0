@@ -280,6 +280,44 @@ class AssignSubjectsToClassView(APIView):
         })
 
 
+class AddSingleSubjectToClassView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin | IsCoordinator]
+
+    def post(self, request):
+        class_id = request.data.get("class_id")
+        subject_id = request.data.get("subject_id")
+        hours = request.data.get("hours_per_week", 1)
+
+        if not class_id or not subject_id:
+            return Response({"error": "Invalid data"}, status=400)
+
+        obj, created = ClassSubjectAssignment.objects.update_or_create(
+            class_group_id=class_id,
+            subject_id=subject_id,
+            defaults={"hours_per_week": hours},
+        )
+
+        return Response({
+            "status": "success",
+            "created": created,
+        })
+
+
+class DeleteSingleSubjectFromClassView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin | IsCoordinator]
+
+    def delete(self, request):
+        class_id = request.data.get("class_id")
+        subject_id = request.data.get("subject_id")
+
+        ClassSubjectAssignment.objects.filter(
+            class_group_id=class_id,
+            subject_id=subject_id,
+        ).delete()
+
+        return Response({"status": "deleted"})
+
+
 # =============================================================================
 # COORDINATOR CRUD
 # =============================================================================
@@ -393,11 +431,23 @@ class ConfirmTimetableView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdmin | IsCoordinator]
 
     def post(self, request):
-        TimetableEntry.objects.update(locked=True)
+        class_id = request.data.get("class_id")
+
+        if not class_id:
+            return Response(
+                {"error": "class_id is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        TimetableEntry.objects.filter(
+            class_group_id=class_id
+        ).update(locked=True)
+
         return Response(
             {"message": "Timetable confirmed and locked"},
             status=200
         )
+
 
 
 
@@ -417,3 +467,43 @@ def get_timetable(request, class_id):
         "lunch_period": class_group.lunch_period,
         "entries": TimetableEntrySerializer(entries, many=True).data,
     })
+
+
+
+
+
+from django.http import HttpResponse
+from timetable.services.export_pdf import export_timetable_pdf
+from timetable.services.export_word import export_timetable_word
+from timetable.services.export_excel import export_timetable_excel
+from timetable.models import ClassGroup
+
+
+def export_timetable(request, class_id):
+    format = request.GET.get("format")
+
+    class_group = ClassGroup.objects.get(id=class_id)
+
+    if format == "pdf":
+        response = HttpResponse(content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="timetable.pdf"'
+        export_timetable_pdf(class_group, response)
+
+    elif format == "word":
+        response = HttpResponse(
+            content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        response["Content-Disposition"] = f'attachment; filename="timetable.docx"'
+        export_timetable_word(class_group, response)
+
+    elif format == "excel":
+        response = HttpResponse(
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        response["Content-Disposition"] = f'attachment; filename="timetable.xlsx"'
+        export_timetable_excel(class_group, response)
+
+    else:
+        return HttpResponse("Invalid format", status=400)
+
+    return response

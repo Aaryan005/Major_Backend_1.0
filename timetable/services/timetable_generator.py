@@ -5,6 +5,9 @@ from timetable.models import (
     Room,
 )
 
+# ✅ IMPORT YOUR EXISTING LAB ALLOCATOR
+from timetable.services.lab_allocator import allocate_labs_for_class
+
 
 class TimetableGenerator:
 
@@ -21,13 +24,21 @@ class TimetableGenerator:
             locked=False
         ).delete()
 
+        # 🔥 LABS FIRST
+        allocate_labs_for_class(self.class_group)
+
         assignments = ClassSubjectAssignment.objects.filter(
             class_group=self.class_group
         ).select_related("subject").order_by("-hours_per_week")
 
         for assignment in assignments:
+            if assignment.subject.is_lab:
+                continue
             self._allocate_subject_round_robin(assignment)
 
+    # ==================================================
+    # THEORY ALLOCATION
+    # ==================================================
     def _allocate_subject_round_robin(self, assignment):
         subject = assignment.subject
         hours_left = assignment.hours_per_week
@@ -35,9 +46,9 @@ class TimetableGenerator:
         faculties = Faculty.objects.filter(subjects=subject)
         subject_per_day = {d: 0 for d in range(self.days)}
 
-        for period in range(1, self.periods + 1):
+        # ✅ FIX 1: avoid last period (lab spill protection)
+        for period in range(1, self.periods):
 
-            # 🍽️ HARD BLOCK LUNCH
             if self.lunch_period and period == self.lunch_period:
                 continue
 
@@ -65,34 +76,18 @@ class TimetableGenerator:
                     room=room,
                     day=day,
                     period=period,
+                    is_lab=False,
+                    batch=None,
                     source="auto",
                 )
 
                 subject_per_day[day] += 1
                 hours_left -= 1
 
-    def _is_slot_free(self, day, period, faculties):
-        if TimetableEntry.objects.filter(
-            class_group=self.class_group,
-            day=day,
-            period=period
-        ).exists():
-            return False
-
-        if TimetableEntry.objects.filter(
-            faculty__in=faculties,
-            day=day,
-            period=period
-        ).exists():
-            return False
-
-        return True
-
-    # ==========================================================
+    # ==================================================
     # SLOT CHECK
-    # ==========================================================
+    # ==================================================
     def _is_slot_free(self, day, period, faculties):
-        # Class clash
         if TimetableEntry.objects.filter(
             class_group=self.class_group,
             day=day,
@@ -100,19 +95,19 @@ class TimetableGenerator:
         ).exists():
             return False
 
-        # Faculty clash across ALL classes
+        # ✅ FIX 2: faculty lab overlap safety
         if TimetableEntry.objects.filter(
             faculty__in=faculties,
             day=day,
-            period=period
+            period__in=[period, period - 1]
         ).exists():
             return False
 
         return True
 
-    # ==========================================================
+    # ==================================================
     # FACULTY SELECTION
-    # ==========================================================
+    # ==================================================
     def _select_faculty(self, faculties, day, period):
         for faculty in faculties:
             if {"day": day, "period": period} in faculty.unavailable_slots:
@@ -124,22 +119,23 @@ class TimetableGenerator:
             return faculty
         return None
 
-    # ==========================================================
+    # ==================================================
     # ROOM SELECTION
-    # ==========================================================
+    # ==================================================
     def _select_room(self):
         room = Room.objects.filter(
+            is_lab=False,  # 🔥 classroom only
             capacity__gte=self.class_group.strength
         ).order_by("capacity").first()
 
         if not room:
-            raise Exception(f"No room for {self.class_group.name}")
+            raise Exception(f"No classroom for {self.class_group.name}")
 
         return room
 
-    # ==========================================================
+    # ==================================================
     # CONTINUOUS FACULTY CHECK
-    # ==========================================================
+    # ==================================================
     def _has_three_continuous(self, faculty, day, period):
         if period < 3:
             return False

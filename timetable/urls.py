@@ -20,7 +20,9 @@ from timetable.views import (
     ConfirmTimetableView,
     dashboard_stats,
     upload_profile_image,
-    get_timetable
+    get_timetable,
+    AddSingleSubjectToClassView,
+    DeleteSingleSubjectFromClassView, export_timetable
 )
 
 from timetable import bulk_upload_views as bulk
@@ -98,4 +100,9 @@ urlpatterns = [
     # 🚨 ROUTER (LAST)
     # ======================
     path("", include(router.urls)),
+    path("assignments/add-one/", AddSingleSubjectToClassView.as_view()),
+    path("assignments/delete-one/", DeleteSingleSubjectFromClassView.as_view()),
+    path("timetable/export/<int:class_id>/",export_timetable,name="export_timetable",),
+
+
 ]

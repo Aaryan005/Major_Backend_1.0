@@ -51,7 +51,7 @@ class SubjectSerializer(serializers.ModelSerializer):
 class RoomSerializer(serializers.ModelSerializer):
     class Meta:
         model = Room
-        fields = "__all__"
+        fields = ["id", "name", "capacity", "is_lab"]  # ✅ REQUIRED
 
 
 # ---------------------------------------------------------
@@ -158,6 +158,10 @@ class TimetableEntrySerializer(serializers.ModelSerializer):
         allow_null=True
     )
 
+    # 🔴 LAB SUPPORT (NEW)
+    is_lab = serializers.BooleanField(required=False)
+    batch = serializers.IntegerField(required=False, allow_null=True)
+
     class Meta:
         model = TimetableEntry
         fields = (
@@ -165,13 +169,20 @@ class TimetableEntrySerializer(serializers.ModelSerializer):
             "class_group",
             "day",
             "period",
+
             "subject",
             "faculty",
             "room",
+
             "subject_name",
             "faculty_name",
             "room_name",
+
+            "is_lab",
+            "batch",
+
             "locked",
+            "source",
         )
 
 
