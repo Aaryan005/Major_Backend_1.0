@@ -1,0 +1,4 @@
+djangorestframework
+pandas
+openpyxl
+python-multipart
