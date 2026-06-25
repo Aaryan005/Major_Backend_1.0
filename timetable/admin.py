@@ -9,7 +9,10 @@ from .models import (
 # ----------------------- SUBJECT -----------------------
 @admin.register(Subject)
 class SubjectAdmin(admin.ModelAdmin):
-    list_display = ('name', 'code')
+    list_display = ('code', 'name', 'department', 'is_lab', 'is_active')
+    list_filter = ('department', 'is_lab', 'is_active')
+    search_fields = ('code', 'name')
+
 
 
 # ----------------------- ROOM -----------------------
@@ -21,7 +24,14 @@ class RoomAdmin(admin.ModelAdmin):
 # ----------------------- CLASS GROUP -----------------------
 @admin.register(ClassGroup)
 class ClassGroupAdmin(admin.ModelAdmin):
-    list_display = ('name', 'strength')
+    list_display = (
+        'name',
+        'strength',
+        'working_days',
+        'periods_per_day',
+        'lunch_period',
+        'is_active',
+    )
 
 
 # ----------------------- STUDENT -----------------------
@@ -33,12 +43,10 @@ class StudentAdmin(admin.ModelAdmin):
 # ----------------------- FACULTY -----------------------
 @admin.register(Faculty)
 class FacultyAdmin(admin.ModelAdmin):
-    list_display = ('name', 'college_id', 'get_subjects')
-    filter_horizontal = ('subjects',)
+    list_display = ('name', 'college_id', 'department', 'is_active')
+    list_filter = ('department', 'is_active')
+    search_fields = ('name', 'college_id')
 
-    def get_subjects(self, obj):
-        return ", ".join([s.name for s in obj.subjects.all()])
-    get_subjects.short_description = "Subjects"
 
 
 # ----------------------- CLASS–SUBJECT ASSIGNMENT -----------------------

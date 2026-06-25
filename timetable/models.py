@@ -1,4 +1,3 @@
-from django.db import models
 from django.contrib.auth.models import User
 from django.db.models.signals import post_save
 from django.dispatch import receiver
@@ -7,47 +6,182 @@ from django.dispatch import receiver
 # -----------------------------------------------------
 # SUBJECT
 # -----------------------------------------------------
+from django.db import models
+
+
 class Subject(models.Model):
-    name = models.CharField(max_length=100)
-    code = models.CharField(max_length=20, blank=True, null=True)
-    is_lab = models.BooleanField(default=False)  # ✅ NEW
+    """
+    Subject = master academic entity.
+    No class, no teacher, no load here.
+    """
+
+    code = models.CharField(
+        max_length=20,
+        unique=True,
+        help_text="University subject code (CS201, MA101, etc.)"
+    )
+
+    name = models.CharField(
+        max_length=150,
+        help_text="Subject name"
+    )
+
+    is_lab = models.BooleanField(
+        default=False,
+        help_text="Whether subject is LAB"
+    )
+
+    department = models.CharField(
+        max_length=100,
+        help_text="Department offering the subject"
+    )
+
+    is_active = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["department", "code"]
+        unique_together = ("code", "department")
 
     def save(self, *args, **kwargs):
+        self.code = self.code.upper()
         self.name = self.name.upper()
-        if self.code:
-            self.code = self.code.upper()
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.name} ({self.code})" if self.code else self.name
+        return f"{self.code} - {self.name}"
+
 
 
 # -----------------------------------------------------
 # FACULTY
 # -----------------------------------------------------
-class Faculty(models.Model):
-    name = models.CharField(max_length=150)
-    college_id = models.CharField(max_length=50, unique=True)
-    subjects = models.ManyToManyField(Subject, related_name="faculties", blank=True)
+from django.db import models
 
-    # [{"day": 0, "period": 3}, ...]
-    unavailable_slots = models.JSONField(default=list, blank=True)
+
+class Faculty(models.Model):
+    """
+    Faculty = identity + availability.
+    Teaching load and subject assignment handled separately.
+    """
+
+    college_id = models.CharField(
+        max_length=50,
+        unique=True,
+        help_text="Unique faculty ID provided by college/university",
+        null = True,
+        blank = True
+    )
+
+    name = models.CharField(
+        max_length=150,
+        help_text="Full name of the faculty"
+    )
+
+    department = models.CharField(
+        max_length=100,
+        help_text="Department (CSE, IT, ECE, etc.)"
+    )
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE,
+        related_name="faculty_profile",
+        null=True,
+        blank=True,
+        help_text="Linked user account for faculty login"
+    )
+
+    # 🔹 NEW PROFILE FIELDS (For Faculty Portal Only)
+
+    designation = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True
+    )
+
+    date_of_birth = models.DateField(
+        blank=True,
+        null=True,
+        help_text="Faculty date of birth used for first login"
+    )
+
+
+    mobile_no = models.CharField(
+        max_length=15,
+        blank=True,
+        null=True
+    )
+
+    date_of_joining = models.DateField(
+        blank=True,
+        null=True
+    )
+
+    total_experience = models.FloatField(
+        blank=True,
+        null=True,
+        help_text="Experience in years"
+    )
+
+    highest_qualification = models.CharField(
+        max_length=150,
+        blank=True,
+        null=True
+    )
+
+    email = models.EmailField(
+        blank=True,
+        null=True,
+        unique=True
+    )
+
+    # 🔹 Availability (Already Good)
+
+    # Example:
+    # [{"day": 0, "period": 3}, {"day": 2, "period": 5}]
+    unavailable_slots = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Slots where faculty is unavailable"
+    )
+
+    is_active = models.BooleanField(
+        default=True,
+        help_text="Inactive faculty will not be used in timetable generation"
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["department", "name"]
 
     def __str__(self):
-        return f"{self.name} - {self.college_id}"
+        return f"{self.name} ({self.college_id})"
+
+
 
 
 # -----------------------------------------------------
 # ROOM
 # -----------------------------------------------------
 class Room(models.Model):
-    name = models.CharField(max_length=80, unique=True)
-    capacity = models.PositiveIntegerField()
-    is_lab = models.BooleanField(default=False)  # 🔥 NEW
+
+    name = models.CharField(max_length=100, unique=True)
+    capacity = models.IntegerField()
+
+    is_lab = models.BooleanField(default=False)
+
+    has_projector = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        t = "LAB" if self.is_lab else "CLASS"
-        return f"{self.name} ({t}, {self.capacity})"
+        return self.name
 
 
 # -----------------------------------------------------
@@ -57,34 +191,98 @@ from django.db import models
 
 
 class ClassGroup(models.Model):
-    name = models.CharField(max_length=80, unique=True)
-    strength = models.PositiveIntegerField()
+    """
+    Represents ONE timetable unit.
+    Example: CSE-2-A, IT-3-B
+    """
+
+    name = models.CharField(
+        max_length=80,
+        unique=True,
+        help_text="Class identifier (e.g. CSE-2-A)"
+    )
+
+    @property
+    def strength(self):
+        return self.students.count()
 
     # ==============================
-    # TIMETABLE CONFIG (NEW)
+    # TIMETABLE CONFIGURATION
     # ==============================
-    working_days = models.PositiveIntegerField(default=5)
-    periods_per_day = models.PositiveIntegerField(default=6)
-    lunch_period = models.PositiveIntegerField(null=True, blank=True)
+    working_days = models.PositiveIntegerField(
+        default=5,
+        help_text="Number of working days per week"
+    )
+
+    periods_per_day = models.PositiveIntegerField(
+        default=6,
+        help_text="Total periods per day"
+    )
+
+    lunch_period = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Index of lunch period (0-based). Leave empty if none."
+    )
+
+    is_active = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
 
     def __str__(self):
         return f"{self.name} ({self.strength})"
 
 
 
+
 # -----------------------------------------------------
-# STUDENT
+# Students
 # -----------------------------------------------------
+
 class Student(models.Model):
-    name = models.CharField(max_length=150)
-    college_id = models.CharField(max_length=50, unique=True)
-    email = models.EmailField(null=True, blank=True)
-    class_group = models.ForeignKey(
-        ClassGroup, on_delete=models.CASCADE, related_name="students"
+
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True
     )
 
+    college_id = models.CharField(
+        max_length=30,
+        unique=True,
+        null = True,
+        blank = True
+    )
+
+    roll_number = models.CharField(
+        max_length=20
+    )
+
+    name = models.CharField(max_length=120)
+
+    email = models.EmailField(blank=True, null=True)
+
+    dob = models.DateField(null=True, blank=True)
+
+    batch = models.PositiveIntegerField(
+        help_text="Admission year, e.g. 2022"
+    )
+
+    class_group = models.ForeignKey(
+        ClassGroup,
+        on_delete=models.CASCADE,
+        related_name="students"
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
     def __str__(self):
-        return f"{self.name} ({self.college_id})"
+        return f"{self.college_id} - {self.name}"
 
 
 # -----------------------------------------------------
@@ -209,7 +407,7 @@ class UserRole(models.Model):
         ("admin", "Admin"),
         ("coordinator", "Coordinator"),
         ("cr", "Class Representative"),
-        ("sr", "Student"),
+        ("student", "Student"),
         ("hod", "Head of Department"),
         ("director", "Director"),
         ("faculty", "Faculty"),
@@ -226,29 +424,125 @@ class UserRole(models.Model):
 # USER PROFILE
 # -----------------------------------------------------
 class UserProfile(models.Model):
-    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="profile")
-    college_id = models.CharField(max_length=100, unique=True, null=True, blank=True)
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE,
+        related_name="profile"
+    )
+
+    college_id = models.CharField(
+        max_length=100,
+        unique=True,
+        db_index=True,
+        null = True,
+        blank = True
+    )
+
     dob = models.DateField(null=True, blank=True)
     is_first_login = models.BooleanField(default=True)
 
-    profile_image = models.ImageField(upload_to="profile_images/", null=True, blank=True)
-
-    def __str__(self):
-        return f"{self.user.username} ({self.college_id})"
+    profile_image = models.ImageField(
+        upload_to="profile_images/",
+        null=True,
+        blank=True
+    )
 
 
 # -----------------------------------------------------
 # SIGNAL – ENSURE USER PROFILE EXISTS
 # -----------------------------------------------------
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+from django.apps import apps
+
 @receiver(post_save, sender=User)
-def ensure_user_profile(sender, instance, created, **kwargs):
-    from django.apps import apps
+def ensure_user_related_models(sender, instance, created, **kwargs):
+
     UserProfileModel = apps.get_model('timetable', 'UserProfile')
+    UserRoleModel = apps.get_model('timetable', 'UserRole')
 
     if created:
         UserProfileModel.objects.create(user=instance)
+        UserRoleModel.objects.create(user=instance)
     else:
-        try:
-            instance.profile
-        except UserProfileModel.DoesNotExist:
+        if not hasattr(instance, "profile"):
             UserProfileModel.objects.create(user=instance)
+
+        if not hasattr(instance, "role"):
+            UserRoleModel.objects.create(user=instance)
+
+
+
+
+class ClassSubjectFaculty(models.Model):
+    class_group = models.ForeignKey(
+        ClassGroup, on_delete=models.CASCADE
+    )
+    subject = models.ForeignKey(
+        Subject, on_delete=models.CASCADE
+    )
+    faculty = models.ForeignKey(
+        Faculty, on_delete=models.CASCADE
+    )
+
+    class Meta:
+        unique_together = ("class_group", "subject")
+
+
+# -----------------------------------------------------
+# Academic Load
+# -----------------------------------------------------
+
+class AcademicLoad(models.Model):
+    faculty = models.ForeignKey("Faculty", on_delete=models.CASCADE)
+    subject = models.ForeignKey("Subject", on_delete=models.CASCADE)
+    class_group = models.ForeignKey("ClassGroup", on_delete=models.CASCADE)
+
+    university_L = models.IntegerField(default=0)
+    university_T = models.IntegerField(default=0)
+    university_P = models.IntegerField(default=0)
+
+    required_load = models.IntegerField(default=0)
+    actual_load = models.IntegerField(default=0)
+    difference = models.IntegerField(default=0)
+
+
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("faculty", "subject", "class_group")
+
+    def __str__(self):
+        return f"{self.faculty.name} - {self.subject.name} - {self.class_group.name}"
+
+
+
+
+class LectureAlert(models.Model):
+    STATUS = [
+        ('PENDING', 'Pending'),
+        ('RESPONDED', 'Responded'),
+        ('ESCALATED', 'Escalated'),
+        ('CLOSED', 'Closed'),
+    ]
+
+    RESPONSE_CHOICES = [
+        ('ON_THE_WAY', 'On the way'),
+        ('VIRTUAL', 'Join virtually'),
+        ('NOT_COMING', 'Not coming'),
+    ]
+
+    timetable_entry = models.ForeignKey('TimetableEntry', on_delete=models.CASCADE)
+
+    faculty = models.ForeignKey('Faculty', on_delete=models.CASCADE)
+    class_group = models.ForeignKey('ClassGroup', on_delete=models.CASCADE)
+
+    triggered_by = models.ForeignKey('Student', on_delete=models.SET_NULL, null=True)
+
+    status = models.CharField(max_length=20, choices=STATUS, default='PENDING')
+    response = models.CharField(max_length=20, choices=RESPONSE_CHOICES, null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    responded_at = models.DateTimeField(null=True, blank=True)
+    escalated_at = models.DateTimeField(null=True, blank=True)

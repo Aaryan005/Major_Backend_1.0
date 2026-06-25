@@ -247,6 +247,10 @@ def export_timetable_pdf(class_group, response):
                 subj = e.subject.name.upper()
                 # Create a hierarchy: Bold subject, muted faculty/room
                 txt = f"<b>{subj}</b><br/>{e.faculty.name}<br/>{e.room.name}"
+                if e.batch:
+                    # Highlighting the batch in a slightly different color or bold
+                    txt += f"<br/><b>(B: {e.batch})</b>"
+
                 cell_lines.append(Paragraph(txt, cell_body_style))
 
             row.append(cell_lines)

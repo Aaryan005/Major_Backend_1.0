@@ -5,7 +5,8 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from .models import (
     Subject, Room, ClassGroup, Faculty, Student,
     TimetableEntry, ClassSubjectAssignment, ClassCoordinator,
-    TimetableEditLog, UserProfile, UserRole
+    TimetableEditLog, UserProfile, UserRole,
+    AcademicLoad
 )
 
 User = get_user_model()
@@ -13,35 +14,22 @@ User = get_user_model()
 # ---------------------------------------------------------
 # SUBJECT
 # ---------------------------------------------------------
+
 class SubjectSerializer(serializers.ModelSerializer):
     class Meta:
         model = Subject
-        fields = "__all__"
+        fields = (
+            "id",
+            "code",
+            "name",
+            "is_lab",
+            "department",
+            "is_active",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = ("created_at", "updated_at")
 
-    def validate(self, data):
-        name = (data.get("name") or "").strip()
-        code = (data.get("code") or "").strip()
-
-        if not name:
-            raise serializers.ValidationError("Subject name is required.")
-
-        qs = Subject.objects.filter(name__iexact=name)
-        if self.instance:
-            qs = qs.exclude(id=self.instance.id)
-        if qs.exists():
-            raise serializers.ValidationError("Subject already exists.")
-
-        if code:
-            qs = Subject.objects.filter(code__iexact=code)
-            if self.instance:
-                qs = qs.exclude(id=self.instance.id)
-            if qs.exists():
-                raise serializers.ValidationError("Subject code already exists.")
-
-        data["name"] = name
-        data["code"] = code or None
-        data["is_lab"] = data.get("is_lab", False)  # ✅ default safety
-        return data
 
 
 
@@ -60,53 +48,72 @@ class RoomSerializer(serializers.ModelSerializer):
 class ClassGroupSerializer(serializers.ModelSerializer):
     class Meta:
         model = ClassGroup
-        fields = ["id", "name", "strength"]
+        fields = [
+            "id",
+            "name",
+            "strength",
+            "working_days",
+            "periods_per_day",
+            "lunch_period",
+        ]
         read_only_fields = ["id"]
 
+    def validate(self, attrs):
+        working_days = attrs.get("working_days", self.instance.working_days if self.instance else 5)
+        periods_per_day = attrs.get("periods_per_day", self.instance.periods_per_day if self.instance else 6)
+        lunch_period = attrs.get("lunch_period")
+
+        if lunch_period is not None and lunch_period >= periods_per_day:
+            raise serializers.ValidationError(
+                "Lunch period must be less than periods per day"
+            )
+
+        if working_days <= 0 or periods_per_day <= 0:
+            raise serializers.ValidationError(
+                "Working days and periods per day must be positive numbers"
+            )
+
+        return attrs
 
 
 
-# ---------------------------------------------------------
-# STUDENT
-# ---------------------------------------------------------
-class StudentSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Student
-        fields = "__all__"
 
 
 # ---------------------------------------------------------
 # FACULTY
 # ---------------------------------------------------------
 class FacultySerializer(serializers.ModelSerializer):
-    subjects = SubjectSerializer(many=True, read_only=True)
-    subject_ids = serializers.PrimaryKeyRelatedField(
-        queryset=Subject.objects.all(),
-        many=True,
-        write_only=True,
-        required=False
-    )
-
     class Meta:
         model = Faculty
         fields = (
-            "id", "name", "college_id",
-            "subjects", "subject_ids",
-            "unavailable_slots"
+            "id",
+            "college_id",
+            "name",
+            "department",
+
+            # 🔹 New Profile Fields
+            "designation",
+            "mobile_no",
+            "date_of_joining",
+            "total_experience",
+            "highest_qualification",
+            "email",
+
+            # 🔹 Availability
+            "unavailable_slots",
+
+            # 🔹 Status
+            "is_active",
+
+            # 🔹 Metadata
+            "created_at",
+            "updated_at",
         )
 
-    def create(self, validated_data):
-        subject_ids = validated_data.pop("subject_ids", [])
-        faculty = Faculty.objects.create(**validated_data)
-        faculty.subjects.set(subject_ids)
-        return faculty
-
-    def update(self, instance, validated_data):
-        subject_ids = validated_data.pop("subject_ids", None)
-        instance = super().update(instance, validated_data)
-        if subject_ids is not None:
-            instance.subjects.set(subject_ids)
-        return instance
+        read_only_fields = (
+            "created_at",
+            "updated_at",
+        )
 
 
 # ---------------------------------------------------------
@@ -212,21 +219,39 @@ class UserSerializer(serializers.ModelSerializer):
 # ---------------------------------------------------------
 # JWT LOGIN (ROLE AWARE)
 # ---------------------------------------------------------
+from rest_framework import serializers
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from django.contrib.auth import get_user_model
+from timetable.models import UserProfile
+
+User = get_user_model()
+
+
 class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
 
     @classmethod
     def get_token(cls, user):
         token = super().get_token(user)
-        token["role"] = getattr(user.role, "role", None)
+
+        # Safe role fetch
+        role = getattr(user.role, "role", None)
+
+        token["role"] = role
         token["username"] = user.username
         token["email"] = user.email
+
         return token
 
     def validate(self, attrs):
+
         username_input = (attrs.get("username") or "").strip()
         password = (attrs.get("password") or "").strip()
 
         user = None
+
+        # -----------------------------------
+        # Allow login using username OR college_id
+        # -----------------------------------
         try:
             user = User.objects.get(username=username_input)
         except User.DoesNotExist:
@@ -237,44 +262,146 @@ class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
                 raise serializers.ValidationError("Invalid username or password.")
 
         profile = user.profile
+
+        # -----------------------------------
+        # Password Validation
+        # -----------------------------------
         valid_password = user.check_password(password)
 
-        if not valid_password and profile.dob:
+        # Allow DOB only if first login
+        if not valid_password and profile.is_first_login and profile.dob:
             if password == profile.dob.strftime("%d%m%Y"):
                 valid_password = True
 
         if not valid_password:
             raise serializers.ValidationError("Invalid username or password.")
 
-        # ROLE RESOLUTION
+        # -----------------------------------
+        # Role Resolution
+        # -----------------------------------
         if user.is_superuser:
             resolved_role = "admin"
-        elif ClassCoordinator.objects.filter(coordinator=user).exists():
-            resolved_role = "coordinator"
-        elif Faculty.objects.filter(college_id=profile.college_id).exists():
-            resolved_role = "faculty"
-        elif Student.objects.filter(college_id=profile.college_id).exists():
-            resolved_role = "sr"
         else:
             resolved_role = getattr(user.role, "role", None)
 
         if not resolved_role:
             raise serializers.ValidationError("Unauthorized: role not assigned.")
 
-        UserRole.objects.update_or_create(
-            user=user,
-            defaults={"role": resolved_role}
-        )
-
+        # -----------------------------------
+        # Generate Token
+        # -----------------------------------
         refresh = self.get_token(user)
+
+        from timetable.models import Faculty
+
+        faculty = Faculty.objects.filter(college_id=user.username).first()
+
         return {
             "refresh": str(refresh),
             "access": str(refresh.access_token),
             "user": {
                 "id": user.id,
-                "username": user.username,
+                "username": user.username,  # College ID
+                "name": faculty.name if faculty else "",  # 🔥 ADD THIS
                 "email": user.email,
                 "role": resolved_role,
             },
             "must_change_password": profile.is_first_login,
         }
+
+
+
+
+
+# ---------------------------------------------------------
+# ACADEMIC LOAD SERIALIZER (WITH NAMES)
+# ---------------------------------------------------------
+
+
+class AcademicLoadSerializer(serializers.ModelSerializer):
+    faculty_name = serializers.CharField(source="faculty.name")
+    subject_name = serializers.CharField(source="subject.name")
+    class_name = serializers.CharField(source="class_group.name")
+
+    class Meta:
+        model = AcademicLoad
+        fields = [
+            "id",
+            "faculty_name",
+            "subject_name",
+            "class_name",
+            "university_L",
+            "university_T",
+            "university_P",
+            "required_load",
+            "actual_load",
+            "difference",
+        ]
+
+
+
+# ---------------------------------------------------------
+# STUDENT SERIALIZER (WITH CLASS NAME)
+# ---------------------------------------------------------
+
+
+from rest_framework import serializers
+from .models import Student, ClassGroup
+
+
+class StudentSerializer(serializers.ModelSerializer):
+
+    class_name = serializers.CharField(write_only=True, required=False)
+    class_display = serializers.CharField(
+        source="class_group.name",
+        read_only=True
+    )
+
+    dob = serializers.DateField(required=False, allow_null=True)  # ✅ ADD THIS
+    class_id = serializers.IntegerField(source="class_group.id", read_only=True)
+    class Meta:
+        model = Student
+        fields = [
+            "id",
+            "college_id",
+            "roll_number",
+            "name",
+            "email",
+            "batch",
+            "dob",
+            "class_id",# ✅ ADD HERE
+            "class_name",
+            "class_display",
+        ]
+
+    def create(self, validated_data):
+        class_name = validated_data.pop("class_name")
+
+        try:
+            class_group = ClassGroup.objects.get(name=class_name)
+        except ClassGroup.DoesNotExist:
+            raise serializers.ValidationError(
+                {"class_name": "Class does not exist"}
+            )
+
+        return Student.objects.create(
+            class_group=class_group,
+            **validated_data
+        )
+
+    def update(self, instance, validated_data):
+        class_name = validated_data.pop("class_name", None)
+
+        if class_name:
+            try:
+                instance.class_group = ClassGroup.objects.get(name=class_name)
+            except ClassGroup.DoesNotExist:
+                raise serializers.ValidationError(
+                    {"class_name": "Class does not exist"}
+                )
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+
+        instance.save()
+        return instance

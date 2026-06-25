@@ -16,3 +16,5 @@ staticfiles/
 # IDE
 .idea/
 .vscode/
+
+serviceAccountKey.json

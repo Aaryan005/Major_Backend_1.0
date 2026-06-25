@@ -23,7 +23,9 @@ INSTALLED_APPS = [
     'django_filters',
 
     # local
-    'timetable',
+    'timetable.apps.TimetableConfig',
+    'faculty',
+    "django_extensions",
 ]
 
 MIDDLEWARE = [
